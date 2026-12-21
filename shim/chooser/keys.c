@@ -16,7 +16,7 @@ keys_init(struct keys *s, keys_read_fn rd, const struct board *board, uint64_t n
 	s->stable = KEYS_UNKNOWN;       /* the first steady sample is taken, whatever it is */
 	s->live = 0;
 	s->cand = KEYS_UNKNOWN;
-	s->fault = rd == 0 || board == 0 || !board->keys_verified;
+	s->fault = rd == 0 || board == 0 || !board->keys_known;
 	s->bad = 0;
 	s->samples = 0;
 	for (unsigned i = 0; i < KEYS_N; i++) {
