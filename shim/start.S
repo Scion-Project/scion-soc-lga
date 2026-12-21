@@ -24,6 +24,8 @@
 
 #define PSCI_CPU_ON_32  0x84000003
 #define PSCI_CPU_ON_64  0xC4000003
+#define CHAIN_HI        0xc600                  /* shim_chain's HVC: 0xC600 5343, "SC" */
+#define CHAIN_LO        0x5343
 
 	.section .text.head, "ax"
 	.globl	_head
@@ -93,6 +95,38 @@ at_el1_from_el2:
 	bl	shim_main
 3:	wfe
 	b	3b
+
+/*
+ * shim_chain(x0 = entry, x1 = the device tree), from EL1: the CPU to another kernel (shim.h). Entered at EL2, the
+ * shim asks its own EL2 for it (el2_chain); entered at EL1 (QEMU without EL2), it turns its MMU and caches off, which
+ * is safe where it stands because the shim's map is the identity, and goes there itself.
+ */
+	.globl	shim_chain
+shim_chain:
+	msr	daifset, #0xf
+	adrp	x9, shim_entry_el
+	ldr	x9, [x9, :lo12:shim_entry_el]
+	cmp	x9, #2
+	b.ne	1f
+	mov	x2, x1
+	mov	x1, x0
+	movz	w0, #CHAIN_HI, lsl #16
+	movk	w0, #CHAIN_LO
+	hvc	#0
+2:	wfe
+	b	2b
+1:	mrs	x9, sctlr_el1
+	bic	x9, x9, #(1 << 0)       /* M */
+	bic	x9, x9, #(1 << 2)       /* C */
+	bic	x9, x9, #(1 << 12)      /* I */
+	msr	sctlr_el1, x9
+	isb
+	mov	x4, x0
+	mov	x0, x1
+	mov	x1, xzr
+	mov	x2, xzr
+	mov	x3, xzr
+	br	x4
 
 /*
  * EL1's vectors while the shim runs (the loader and XNU install their own): any exception is reported,
@@ -235,6 +269,11 @@ el2_sync_lower:
 	lsr	x10, x9, #26
 	cmp	x10, #0x16              /* HVC from AArch64 */
 	b.ne	el2_fault
+	/* the shim's own call, shim_chain's (a number of SMCCC's vendor-hypervisor range): never passed on to EL3 */
+	movz	w10, #CHAIN_HI, lsl #16
+	movk	w10, #CHAIN_LO
+	cmp	w0, w10
+	b.eq	el2_chain
 	/* only PSCI (0x84000000 + 0..31, 0xC4000000 + 0..31) and the SMCCC architecture calls (0x8000xxxx) go to EL3: a vendor
 	 * or SiP call, which is how storage or fuses could be reached from EL1, is answered NOT_SUPPORTED (-1) here */
 	mov	w10, #0xffe0
@@ -277,6 +316,19 @@ el2_sync_lower:
 	mov	x3, x11
 	smc	#0
 	eret
+
+/*
+ * shim_chain at EL2 (x1 = entry, x2 = the device tree): the other kernel is entered here, at EL2, as the boot loader
+ * entered the shim: EL2's MMU and caches were never turned on, interrupts are masked by the exception, x0 = the tree,
+ * x1-x3 = 0. What el2_setup set is that kernel's to set again (Linux's init_el2 does); EL1's state is nothing to it.
+ */
+el2_chain:
+	mov	x4, x1
+	mov	x0, x2
+	mov	x1, xzr
+	mov	x2, xzr
+	mov	x3, xzr
+	br	x4
 
 el2_fault:
 	mrs	x0, esr_el2

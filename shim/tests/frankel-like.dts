@@ -18,6 +18,8 @@
 
 	chosen {
 		bootargs = "console=ttyS0 scion.fb=0xbe400000,1080,2424,4320 scion.wdt=keep";
+		linux,initrd-start = <0x0 0x84000000>;
+		linux,initrd-end = <0x0 0x85800000>;
 	};
 
 	memory@80000000 {

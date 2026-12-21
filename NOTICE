@@ -1,0 +1,19 @@
+Scion's Tensor G5 SoC repository: whose work is in it besides Scion's own.
+
+Anders Madsen: iOS on Pixel 10 (blazer)
+  https://github.com/TheAndersMadsen/ios-on-pixel-10 at 803ec976174e (shim/chooser.c, chooser.h, keys_laguna.c,
+  keys_laguna.h, chooser_test.c, keys_laguna_test.c; docs/DUALBOOT.md for the design)
+  Original port by Anders Madsen: the Android/iOS boot chooser's design (the stock Android kernel carried in the
+  image as a "TGLLNX01" segment, checked, decoded to a free 2 MB base and entered at EL2 with the boot loader's
+  device tree untouched), and these files, split out of his and adapted to this shim:
+    shim/chooser/segment.c, segment.h    the segment's layout, checksum and checks
+    shim/chooser/menu.c, menu.h          the menu's state machine
+    shim/chooser/keys.c, keys.h          the volume keys' debounce and rules
+    shim/chooser/board.c                 the Pixel 10 Pro's key pads, which he read on that phone
+    shim/chooser/tests/chooser-test.c    the cases for the three above
+  His repository states a licence (MIT) on some files and none on these; they are included with credit, by the
+  project's decision of 2026-12-20, and are not covered by this repository's MIT grant. Everything else under
+  shim/chooser/ (chooser.c, lz4.c, place.c, ui.c, mksegment.py, the QEMU test) is Scion's, MIT.
+
+Daniel Hepper: font8x8 (public domain), shim/font8x8.h.
+Google: dts/mainline/ (BSD-3-Clause; its README).

@@ -31,6 +31,7 @@ struct fdt_info {
 	int nrsv;
 	int rsv_dropped;                /* more than FDT_MAX_RSV: the shim refuses to go on */
 	const char *bootargs;
+	uint64_t initrd_start, initrd_end;      /* /chosen's linux,initrd-start and -end: the boot loader's ramdisk, 0 if none */
 	const char *compatible;         /* the root's stringlist */
 	uint32_t compatible_len;
 	const char *model;
