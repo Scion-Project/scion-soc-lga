@@ -268,6 +268,10 @@ fdt_parse(const void *blob, struct fdt_info *out)
 				n->reg_shift = fdt_be32(v);
 			} else if (seq(pn, "bootargs") && depth == 1 && named(n->name, "chosen") && len > 0) {
 				out->bootargs = (const char *)v;
+			} else if (seq(pn, "linux,initrd-start") && depth == 1 && named(n->name, "chosen") && (len == 4 || len == 8)) {
+				out->initrd_start = len == 4 ? fdt_be32(v) : (uint64_t)fdt_be32(v) << 32 | fdt_be32(v + 4);
+			} else if (seq(pn, "linux,initrd-end") && depth == 1 && named(n->name, "chosen") && (len == 4 || len == 8)) {
+				out->initrd_end = len == 4 ? fdt_be32(v) : (uint64_t)fdt_be32(v) << 32 | fdt_be32(v + 4);
 			} else if (seq(pn, "model") && depth == 0) {
 				out->model = (const char *)v;
 			} else if (seq(pn, "method") && depth == 1 && named(n->name, "psci")) {

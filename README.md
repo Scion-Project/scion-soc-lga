@@ -106,6 +106,47 @@ own (`-v`) takes the screen; `scion.con=0` turns it off. The framebuffer is rese
 mapped normal non-cacheable, as UEFI maps a GOP's.
 
 The watchdogs: stopped as Google's driver stops them, if their ID register says they are; `scion.wdt=keep` leaves them be.
+They are stopped after the chooser (below) has returned for iOS: on the way to Android nothing of them is touched.
+
+### Android or iOS: the chooser (`shim/chooser/`)
+
+For a phone that keeps stock Android and has iOS beside it. The image's payload carries the stock Android kernel as one
+more entry, `android-kernel`; at every boot the shim shows a menu on the boot loader's framebuffer, reads the volume keys,
+and either hands the CPU to that kernel or goes on to iOS as before. **An image without `android-kernel` asks nothing and
+waits for nothing**: the chooser is in every build and is inert there.
+
+| | |
+|---|---|
+| Android | the kernel is checked (header and data checksums), decoded (LZ4 legacy frame) to the lowest free 2 MB base clear of every reservation and of the boot loader's ramdisk, checked to be an arm64 Image, and entered at EL2 with the MMU and caches off, x0 = the boot loader's device tree, x1-x3 = 0. The tree and the ramdisk are the boot loader's, untouched; no watchdog is stopped; nothing is written to a device |
+| iOS | `chooser_run` returns; the boot is what it was |
+| The menu | Android and iOS, volume up and down to move; the one selected starts when the countdown ends (5 s untouched, 3 s after the last key, never more than 15 s in all). **Untouched, it starts Android** |
+| `scion.os=android`, `scion.os=ios` | on the boot loader's command line: that one, no menu |
+| Keys | read-only samples of two pads, debounced; which pads is `board.c`'s table, a row a phone. Where nobody has seen them answer (`keys_verified 0`) they are not read and the menu ends on its countdown |
+
+The parts, each a file with its header: `segment` (the kernel's wrapping and checksum), `menu` (the state machine),
+`keys` and `board` (the pads), `lz4` (the decoder), `place` (where it goes), `ui` (the screen), `chooser` (the flow), and
+`shim_chain` in `start.S` (the way to EL2: an HVC of the shim's own, never passed on to EL3). `mksegment.py` wraps a kernel
+on the host, decoding it with the same rules to refuse there what the shim would refuse on the phone:
+
+    shim/chooser/mksegment.py KERNEL -o android-kernel.seg          # KERNEL: "kernel" from the phone's own boot.img
+    xnuloader/mkpayload.py ... android-kernel=android-kernel.seg
+
+The stock kernel is Google's and the owner's to supply from their own factory image; it is never in a repository.
+
+The design and three of the parts (`segment`, `menu`, `keys`) are Anders Madsen's, from his Pixel 10 Pro port, where
+Android has booted through his chooser on the phone (`NOTICE`). The flow on this shim is new and has **not run on any
+phone**. Unverified on hardware, in the order they would bite:
+
+1. that the stock kernel starts from here at all: it is entered as the boot loader would enter it, but after the shim's
+   `el2_setup` (which Linux's own EL2 setup overwrites) and from a different load address than the boot loader's;
+2. Android's verified boot: the boot image is no longer Google's, so the phone must be unlocked, and Anders found Android's
+   KeyMint refusing to start until the image carried the stock boot image's vbmeta footer. That is the image builder's side
+   (scion-frankel), not done here;
+3. frankel's key pads (`board.c`: the same as blazer's are the likely ones; unread on a frankel, so off);
+4. the menu being visible: it is drawn into the boot loader's framebuffer, and whether the panel shows a frame without
+   `scion.kick=1` is the display probe's open question. With the kicker on, the display controller has been written to
+   before Android starts, which Anders's port avoids;
+5. the payload's size: the loader's window is 64 MB, and the stock kernel (about 20 MB packed) is now in it with XNU.
 
 ### What the shim may write: `mmio_write32` and `audit.py`
 
@@ -119,7 +160,9 @@ so the loader finds no partition to write its log to.
 `audit.py` runs in `make` before `shim.elf` links (`make audit`; `make audit-test` shows it refusing a store to the UFS host's
 address) and fails the build on: a store through a device pointer anywhere but `mmio_write32`; a volatile pointer other than the
 framebuffer's `row`; a store in inline assembly; the name of storage, the UFS host or fuses, or a block I/O protocol in code;
-an SMC outside `psci()` and the EL2 forwarder's checked path; a `psci()` call with anything but a PSCI function number. It reads
+an SMC outside `psci()` and the EL2 forwarder's checked path; a `psci()` call with anything but a PSCI function number;
+`shim_chain` called from anywhere but `chooser/chooser.c`, or an HVC in C outside `shim.c`. `chooser/` is held to all of it
+(`make audit-test` shows a store there refused). It reads
 text: it catches a slip, not an adversary. The image's side (kernel configuration, command line) is
 [scion-frankel's `audit-image.py`](https://github.com/Scion-Project/scion-frankel). The model is PixOS's `docs/SAFETY.md`, read, not copied.
 
@@ -166,6 +209,13 @@ GIC, cores and PSCI path at QEMU's addresses. Seen (2026-10-29, QEMU 11.1.2):
 `shim/probe-test.sh`: the probe built with the controller's address in RAM, in a 6 GB machine whose tree says `google,lga`: the sequence, the
 bands, the refused-store path, the ring, the restart. Nothing counts frames there, so the kick reports "did not move".
 
+`shim/chooser/tests/qemu-chain-test.sh`: the chooser with a stand-in for the stock kernel (`fake-kernel.S`, wrapped by
+`mksegment.py`), which says how it was entered. Seen (2026-12-21, QEMU 8.2.2): `STOCK-KERNEL EL2 mmu=0 fdt=ok regs=ok` with
+`scion.os=android` and from the menu's countdown; the same at EL1 on a machine without EL2; with `scion.os=ios`, and with no
+`android-kernel` in the payload, the shim goes on to its loader, and in the last the chooser says nothing at all. The menu as
+drawn on a 1080 x 2424 framebuffer in guest RAM: [`shim/chooser/tests/menu.png`](shim/chooser/tests/menu.png).
+`make test` runs the parts' host test (116 checks) and shows it failing against a checksum with one constant wrong.
+
 What QEMU cannot check: QEMU numbers its cores in Aff0 whatever `-smp` says, so the Pixel's Aff1 numbering is not
 exercised here (xnuloader's `core_shift = 8`, the POCO's, is); nor anything of the phone itself, ABL above all.
 
@@ -211,6 +261,9 @@ findings are cited where they are used.
 
 The shim, the configuration and this documentation: MIT (`LICENSE`). `dts/mainline/`: BSD-3-Clause, Google's (its
 README). `shim/font8x8.h`: public domain (Daniel Hepper's font8x8, from IBM's and Marcel Sondaar's public domain fonts). Google's GPL-2.0 kernel is a source of facts, named in each comment that uses one; none of its code is here.
+`shim/chooser/segment.*`, `menu.*`, `keys.*` and the cases of `tests/chooser-test.c` that test them are Anders Madsen's work,
+split out and adapted; his repository states no licence for those files, and they are here with credit (`NOTICE`), not under
+this repository's MIT grant.
 
 ## The `cpu:` line
 

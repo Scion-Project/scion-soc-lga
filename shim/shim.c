@@ -31,6 +31,7 @@
 #include "dpu.h"
 #include "shim.h"
 #include "memmap.h"
+#include "chooser/chooser.h"
 
 #define PAYLOAD_BASE    0xF0000000ULL   /* xnuloader/loader.c: PAYLOAD_BASE, PAYLOAD_MAX_SIZE */
 #define PAYLOAD_MAX     0x04000000ULL
@@ -63,6 +64,7 @@ static const void *FDT;
 static uint64_t image_base, image_bytes;        /* the shim and its payload, where the boot loader put them */
 
 static inline uint32_t rd32(uint64_t a) { return *(volatile uint32_t *)(uintptr_t)a; }
+uint32_t mmio_read32(uint64_t a) { return rd32(a); }
 
 static int wdt_stores_ok;       /* set by lga_watchdogs(): a probe run never stops them */
 static int kick_on;             /* scion.kick=1: each stage and each line of the console starts a frame (dpu.h) */
@@ -431,6 +433,32 @@ inval_dcache(uint64_t start, uint64_t end)
 		__asm__ volatile ("dc ivac, %0" : : "r" (a) : "memory");
 	}
 	__asm__ volatile ("dsb sy" : : : "memory");
+}
+
+void
+shim_clean_dcache(uint64_t start, uint64_t end)
+{
+	uint64_t line = dline();
+	for (uint64_t a = start & ~(line - 1); a < end; a += line) {
+		__asm__ volatile ("dc cvac, %0" : : "r" (a) : "memory");
+	}
+	__asm__ volatile ("dsb sy" : : : "memory");
+}
+
+uint64_t
+shim_ms(void)
+{
+	uint64_t f, t;
+	__asm__ volatile ("mrs %0, cntfrq_el0; mrs %1, cntpct_el0" : "=r" (f), "=r" (t));
+	return f ? t / (f / 1000 ? f / 1000 : 1) : 0;
+}
+
+void
+shim_frame(void)
+{
+	if (kick_on) {
+		dpu_kick(25);
+	}
 }
 
 /*
@@ -1182,9 +1210,6 @@ shim_main(const void *fdt)
 	const char *kick = bootarg("scion.kick=");
 	int want_kick = kick && *kick == '1';
 	kick_on = want_kick && !probe && is_lga();      /* a probe run starts frames only where it says so */
-	if (is_lga() && !probe) {
-		lga_watchdogs();
-	}
 	find_framebuffer();
 	if (have_fb) {
 		/* reserved, and mapped as a GOP's is (normal, not cached): the loader's and XNU's writes reach the display */
@@ -1206,6 +1231,28 @@ shim_main(const void *fdt)
 		halt("too much RAM for the shim's page tables");
 	}
 	say("shim: MMU on, %d tables of 2 MB blocks\n", (uint64_t)l2_used);
+
+	/*
+	 * Android or iOS (chooser/chooser.h), where the image carries the stock Android kernel beside the payload: before a
+	 * watchdog is stopped, before anything of the payload is moved. Android does not come back from here; the tree and
+	 * the ramdisk are the boot loader's, untouched. Without that kernel in the image nothing is asked and nothing waits.
+	 */
+	if (!probe) {
+		struct chooser_env env = { &MM, &FI, (uint64_t)(uintptr_t)fdt, NULL, 0, bootarg("scion.os="),
+		    { GOP_MODE.fb_base, GOP_INFO.width, GOP_INFO.height, GOP_INFO.pixels_per_scanline }, have_fb };
+		if (payload_bytes != 0 && payload_bytes <= PAYLOAD_MAX) {
+			uint32_t klen = 0;
+			env.kernel = payload_entry(payload, CHOOSER_PAYLOAD_NAME, &klen);
+			env.kernel_len = klen;
+		}
+		const char *why = chooser_run(&env);
+		if (why) {
+			say("shim: chooser: %s; starting iOS\n", why);
+		}
+	}
+	if (is_lga() && !probe) {
+		lga_watchdogs();
+	}
 
 	/* the UEFI memory map: the free RAM, and what the loader must know is taken */
 	for (int i = 0; i < MM.nfree; i++) {

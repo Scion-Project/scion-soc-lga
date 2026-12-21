@@ -4,13 +4,15 @@ Build-time audit of the shim's write paths: fails the build if the code that run
 
   audit.py [dir]       the shim's sources in dir (default: here); exit 1 and a line per violation, or "audit: ok"
 
-What it holds the sources to (comments are not read):
+What it holds the sources to (comments are not read; chooser/*.c and *.h are held to the same, its tests and tools not):
   1. a store through a device pointer is in mmio_write32 and nowhere else (the one place with an allow list: shim.c);
      the only other volatile pointer is the framebuffer's `row`, which is RAM;
   2. no name of storage, the UFS host or fuses, no block I/O protocol: the loader's block service is "not found";
   3. no inline-assembly store, no cache-line zeroing;
   4. SMC is made in two places: psci() with a PSCI function number, and EL2's forwarder after it has checked the number
      is PSCI's or an SMCCC architecture call.
+  5. the CPU goes to another kernel (shim_chain) from one place, chooser/chooser.c, and the HVC that asks EL2 for it is
+     in start.S only.
 It reads text, not machine code: it catches a change by mistake, not an adversary.
 """
 import re
@@ -41,7 +43,8 @@ def function_span(src, name):
 
 def audit(d):
     bad = []
-    files = [p for p in sorted(d.iterdir()) if p.suffix in ('.c', '.h', '.S') and p.name != 'fdt-test.c']
+    files = [p for p in sorted(d.iterdir()) + sorted((d / 'chooser').glob('*') if (d / 'chooser').is_dir() else [])
+             if p.suffix in ('.c', '.h', '.S') and p.name != 'fdt-test.c']
     for p in files:
         src = strip(p.read_text())
         low = src.lower()
@@ -76,6 +79,12 @@ def audit(d):
             for m in re.finditer(r'\bsmc\b', src):
                 if smc is None or not smc[0] <= m.start() < smc[1]:
                     bad.append('shim.c: SMC outside psci()')
+    for p in files:
+        src = strip(p.read_text())
+        if re.search(r'\bshim_chain\s*\(', src) and (p.parent.name, p.name) not in (('chooser', 'chooser.c'),) and p.name != 'shim.h':
+            bad.append('%s: shim_chain called outside chooser/chooser.c' % p.name)
+        if p.suffix != '.S' and re.search(r'\bhvc\b', src) and p.name != 'shim.c':
+            bad.append('%s: HVC outside shim.c and start.S' % p.name)
     s = d / 'start.S'
     if s.exists():
         lines = strip(s.read_text()).splitlines()

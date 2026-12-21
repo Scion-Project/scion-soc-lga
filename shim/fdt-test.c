@@ -106,6 +106,8 @@ main(int argc, char **argv)
 		CHECK(fi.nrsv == 19, "19 reservations (18 nodes with reg, 1 memreserve), got %d", fi.nrsv);
 		CHECK(fi.uart.kind == UART_NONE, "the disabled UART taken");
 		CHECK(fi.bootargs && strstr(fi.bootargs, "scion.fb=0xbe400000"), "bootargs");
+		CHECK(fi.initrd_start == 0x84000000 && fi.initrd_end == 0x85800000, "the boot loader's ramdisk, %llx to %llx",
+		    (unsigned long long)fi.initrd_start, (unsigned long long)fi.initrd_end);
 		CHECK(memmap_block(&mm, 0x8d200000) == BLOCK_NOMAP, "the AOC's region mapped cacheable");
 		CHECK(memmap_block(&mm, 0x95200000) == BLOCK_NORMAL, "ramoops (mapped, not no-map) not cacheable");
 		CHECK(memmap_block(&mm, 0x880000000ULL) == BLOCK_NORMAL, "the high bank not cacheable");

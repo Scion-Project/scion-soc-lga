@@ -1,8 +1,11 @@
 # build outputs (make -C shim; shim/qemu-test.sh)
 shim/*.o
+shim/chooser/*.o
+shim/chooser/tests/chooser-test
 shim/shim.elf
 shim/shim.bin
 shim/fdt-test
 shim/tests/*.dtb
 shim/out-qemu/
 shim/out-probe/
+__pycache__/
