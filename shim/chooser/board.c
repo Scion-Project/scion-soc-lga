@@ -6,14 +6,18 @@
  * /gpio_keys button-voldn = <cpm_pinctrl 0x33 ACTIVE_LOW>, button-volup = <cpm_pinctrl 0x34 ACTIVE_LOW>;
  * cpm_pinctrl = pinctrl@5280000, 0x1000 a pin, the level in bit 0 of the word at +0x10.
  *
- * frankel (Pixel 10): the same SoC and, in Google's kernel tree, the same common board file, so the same values are
- * the likely ones; nobody has read them on a frankel. UNVERIFIED ON HARDWARE: keys_verified stays 0 until a phone says so.
+ * frankel (Pixel 10): the same, read from the device tree overlays of Google's factory image for frankel
+ * (CP3A.261005.005, dtbo entries with board id 0x703xx, all revisions): /gpio_keys button-voldn = <cpm_pinctrl 0x33 1>,
+ * button-volup = <cpm_pinctrl 0x34 1>, button-power = <cpm_pinctrl 0x30 1>, and in the base tree cpm_pinctrl =
+ * pinctrl@5280000, "google,lga-cpm-pinctrl", 0x39000 long (57 pads of 0x1000). The pad word's layout (+0x10, bit 0) is
+ * the SoC's, as on blazer. NOT YET SEEN ON A FRANKEL: the reads are read-only, and a pad that does not hold still is a
+ * fault the keys module turns into "keys off".
  */
 #include "board.h"
 
 static const struct board boards[] = {
 	{ "google,lga-blazer",  0x05280000ULL, 0x1000, 0x10, 52, 51, 1 },
-	{ "google,lga-frankel", 0x05280000ULL, 0x1000, 0x10, 52, 51, 0 },
+	{ "google,lga-frankel", 0x05280000ULL, 0x1000, 0x10, 52, 51, 1 },
 };
 
 static int

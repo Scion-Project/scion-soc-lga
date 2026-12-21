@@ -121,7 +121,7 @@ waits for nothing**: the chooser is in every build and is inert there.
 | iOS | `chooser_run` returns; the boot is what it was |
 | The menu | Android and iOS, volume up and down to move; the one selected starts when the countdown ends (5 s untouched, 3 s after the last key, never more than 15 s in all). **Untouched, it starts Android** |
 | `scion.os=android`, `scion.os=ios` | on the boot loader's command line: that one, no menu |
-| Keys | read-only samples of two pads, debounced; which pads is `board.c`'s table, a row a phone. Where nobody has seen them answer (`keys_verified 0`) they are not read and the menu ends on its countdown |
+| Keys | read-only samples of two pads, debounced; which pads is `board.c`'s table, a row a phone. A row without known pads (`keys_known 0`) is not read and the menu ends on its countdown |
 
 The parts, each a file with its header: `segment` (the kernel's wrapping and checksum), `menu` (the state machine),
 `keys` and `board` (the pads), `lz4` (the decoder), `place` (where it goes), `ui` (the screen), `chooser` (the flow), and
@@ -142,7 +142,8 @@ phone**. Unverified on hardware, in the order they would bite:
 2. Android's verified boot: the boot image is no longer Google's, so the phone must be unlocked, and Anders found Android's
    KeyMint refusing to start until the image carried the stock boot image's vbmeta footer. That is the image builder's side
    (scion-frankel), not done here;
-3. frankel's key pads (`board.c`: the same as blazer's are the likely ones; unread on a frankel, so off);
+3. frankel's key pads: on, from the device tree of Google's factory image for frankel (the same controller and pads as
+   blazer's, `board.c`); not yet seen to answer on a frankel;
 4. the menu being visible: it is drawn into the boot loader's framebuffer, and whether the panel shows a frame without
    `scion.kick=1` is the display probe's open question. With the kicker on, the display controller has been written to
    before Android starts, which Anders's port avoids;

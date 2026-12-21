@@ -128,12 +128,14 @@ keys_tests(void)
 {
 	const char blazer[] = "google,lga-blazer\0google,lga", frankel[] = "google,lga-frankel\0google,lga";
 	const struct board *b = board_find(blazer, sizeof(blazer)), *f = board_find(frankel, sizeof(frankel));
-	CHECK(b && b->keys_verified && b->pad_vol_up == 52 && b->pad_vol_down == 51, "blazer's row");
-	CHECK(f && !f->keys_verified, "frankel's row says unverified");
+	CHECK(b && b->keys_known && b->pad_vol_up == 52 && b->pad_vol_down == 51, "blazer's row");
+	CHECK(f && f->keys_known && f->pad_vol_up == 52 && f->pad_vol_down == 51, "frankel's row");
 	CHECK(board_find("google,lga\0", 11) == 0 && board_find("google,lga-blazerx\0", 19) == 0, "no row for another phone");
 	struct keys s;
-	keys_init(&s, rd_pad, f, 0);
-	CHECK(keys_poll(&s, 0) == KEYS_FAULT, "an unverified phone's keys are never read");
+	struct board unknown = *b;
+	unknown.keys_known = 0;
+	keys_init(&s, rd_pad, &unknown, 0);
+	CHECK(keys_poll(&s, 0) == KEYS_FAULT, "a row without known pads is never read");
 	keys_init(&s, rd_pad, 0, 0);
 	CHECK(keys_poll(&s, 0) == KEYS_FAULT, "no row, no keys");
 

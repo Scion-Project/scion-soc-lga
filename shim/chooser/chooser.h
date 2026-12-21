@@ -15,7 +15,7 @@
  *   scion.os=ios        iOS, nothing shown
  *   scion.os=android    the stock kernel, nothing shown
  * Otherwise the menu: Android when the countdown ends untouched (MENU_TIMEOUT_MS), so that a phone left alone, or one
- * whose keys cannot be read (board.h: keys_verified 0), starts Android.
+ * whose keys cannot be read (board.h: keys_known 0), starts Android.
  */
 #ifndef CHOOSER_CHOOSER_H
 #define CHOOSER_CHOOSER_H

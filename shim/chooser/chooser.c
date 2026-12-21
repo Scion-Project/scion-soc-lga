@@ -34,7 +34,7 @@ ask(const struct chooser_env *e)
 	int screen = e->have_fb && ui_init(&ui, &e->fb) == 0;
 	int keys_off = keys_poll(&keys, now) & KEYS_FAULT;
 	say("shim: chooser: menu, %s, volume keys %s\n", screen ? "on the screen" : "no screen",
-	    keys_off ? (board && !board->keys_verified ? "not read (unverified on this phone)" : "not read") : "read");
+	    keys_off ? (board && !board->keys_known ? "not read (pads not known for this phone)" : "not read") : "read");
 	unsigned seen = 0, result;
 	do {
 		now = shim_ms();
