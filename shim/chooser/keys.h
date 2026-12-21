@@ -38,7 +38,7 @@ struct keys {
 	uint64_t cand_ms;
 };
 
-/* a board with keys_verified 0, or none, or no reader: the keys are off (KEYS_FAULT from the first poll) */
+/* a board with keys_known 0, or none, or no reader: the keys are off (KEYS_FAULT from the first poll) */
 void keys_init(struct keys *s, keys_read_fn rd, const struct board *board, uint64_t now_ms);
 /* one sample: the debounced held bits, or KEYS_FAULT */
 unsigned keys_poll(struct keys *s, uint64_t now_ms);
