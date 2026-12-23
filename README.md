@@ -77,7 +77,7 @@ payload, the kernel's window, its device tree, a run on another core, the return
 fastboot boot xnu-frankel.img            (RAM only: nothing is written to the phone)
  └ ABL (Google's, unlocked)  ── boot image v4 + AVB footer; the device tree is ABL's own, from vendor_boot/dtbo
     └ shim (socs/lga/shim, EL2 -> EL1)  ── an arm64 Image; x0 = ABL's device tree
-       │   EL2 kept: PSCI by HVC passed on to EL3 by SMC; CPU_ON starts a core at EL1
+       │   EL2 kept: PSCI by HVC passed on to EL3 by SMC; CPU_ON starts a core at EL1, CPU_SUSPEND brings one back there
        │   EL1: the RAM map from the tree, MMU on, watchdogs stopped, the framebuffer found,
        │        the payload copied to 0xF0000000, loader.efi loaded with a UEFI system table
        └ xnuloader (platform "frankel", found by the tree's root compatible "google,lga-frankel")
@@ -88,7 +88,7 @@ fastboot boot xnu-frankel.img            (RAM only: nothing is written to the ph
 
 | File | What |
 |---|---|
-| `start.S` | the arm64 Image header; self-relocation; EL2 set up (HCR_EL2.RW, API/APK where there is pointer authentication; the timer and the GIC's system registers open to EL1; FP/SVE, debug, fine-grained traps and HCRX cleared) and the drop to EL1; EL2's vectors: HVC is passed on to EL3 by SMC, CPU_ON rewritten so the firmware starts the core at `secondary_el2`, which enters the caller's entry point at EL1 |
+| `start.S` | the arm64 Image header; self-relocation; EL2 set up (HCR_EL2.RW, API/APK where there is pointer authentication; the timer and the GIC's system registers open to EL1; FP/SVE, debug, fine-grained traps and HCRX cleared) and the drop to EL1; EL2's vectors: HVC is passed on to EL3 by SMC, CPU_ON rewritten so the firmware starts the core at `secondary_el2`, which enters the caller's entry point at EL1; a CPU_SUSPEND that powers the core down goes the same way, through a slot of the core's own; HVC `0xC6005346` answers `0x53460001`, by which a kernel knows that this shim brings a core back (an older one answers -1) |
 | `shim.c` | at EL1: the tree read, a 1:1 map (RAM cacheable in 2 MB blocks, `no-map` regions and everything else as devices', the framebuffer normal non-cacheable), the UEFI system table (pages, pool, memory map, Graphics Output, stall, PSCI reset, a console on the tree's UART **and on the screen**, the tree as a configuration table), the PE32+ loader for `loader.efi`; on a Tensor G5 the watchdogs and the framebuffer |
 | `dpu.c`, `dpu.h` | the display controller: its identity and output 0 read and reported, one frame started (START, then SW_CONFIG) and the frame counter read back, the probe run's bands; the offsets are Google's, read from source |
 | `shim.h`, `audit.py` | what `shim.c` offers `dpu.c`; the build-time audit of the shim's write paths (below) |
