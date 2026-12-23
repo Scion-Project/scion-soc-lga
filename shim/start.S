@@ -12,9 +12,8 @@
  * EL2 stays the shim's: a PSCI call made with HVC (platform_frankel.psci_hvc in xnuloader/loader.c) arrives at
  * el2_vectors and is passed on to the firmware (EL3) with SMC. CPU_ON is the one changed on the way: the firmware
  * starts a core at EL2, so the shim asks it to start the core at secondary_el2, which sets that core's EL2 up the same
- * way and enters the caller's entry point at EL1, with the caller's context in x0, MMU off, as PSCI says. (CPU_SUSPEND to a
- * power-down state would need the same; neither xnuloader nor HakiOS's XNU makes one: CPU_ON, CPU_OFF, AFFINITY_INFO,
- * SYSTEM_RESET and SYSTEM_OFF are all they call.)
+ * way and enters the caller's entry point at EL1, with the caller's context in x0, MMU off, as PSCI says. CPU_SUSPEND is the
+ * other: a core it switched off comes back at EL2 too, by the same way (XNU's sweetc2=).
  *
  * Under QEMU without EL2 (no virtualization=on) the shim is entered at EL1 and step 2 is skipped: QEMU answers HVC.
  *
@@ -24,8 +23,14 @@
 
 #define PSCI_CPU_ON_32  0x84000003
 #define PSCI_CPU_ON_64  0xC4000003
+#define PSCI_SUSPEND_32 0x84000001
+#define PSCI_SUSPEND_64 0xC4000001
 #define CHAIN_HI        0xc600                  /* shim_chain's HVC: 0xC600 5343, "SC" */
 #define CHAIN_LO        0x5343
+/* what this shim can do, for a kernel that has to know before it relies on it: HVC 0xC600 5346, "SF", answers "SF" in bits 16 to
+ * 31 and a bit a feature below. An older shim answers -1. scion-kernel, drivers/power/idle/lga/hakios.lga_idle_guard.h */
+#define FEATURES_LO     0x5346
+#define FEATURE_SUSPEND 0x1                     /* a core that CPU_SUSPEND switched off gets its EL2 back */
 
 	.section .text.head, "ax"
 	.globl	_head
@@ -231,7 +236,7 @@ el2_setup:
 	ret
 
 /*
- * A core the firmware started for a CPU_ON that came through here: x0 = its slot (cpu_slots), which holds the caller's
+ * A core the firmware started for a CPU_ON or a CPU_SUSPEND that came through here: x0 = its slot, which holds the caller's
  * entry point and context. EL2 set up as on the boot core, then the caller's entry at EL1 with x0 = its context.
  */
 	.globl	secondary_el2
@@ -274,6 +279,9 @@ el2_sync_lower:
 	movk	w10, #CHAIN_LO
 	cmp	w0, w10
 	b.eq	el2_chain
+	movk	w10, #FEATURES_LO
+	cmp	w0, w10
+	b.eq	el2_features
 	/* only PSCI (0x84000000 + 0..31, 0xC4000000 + 0..31) and the SMCCC architecture calls (0x8000xxxx) go to EL3: a vendor
 	 * or SiP call, which is how storage or fuses could be reached from EL1, is answered NOT_SUPPORTED (-1) here */
 	mov	w10, #0xffe0
@@ -299,6 +307,14 @@ el2_sync_lower:
 	movk	w10, #(PSCI_CPU_ON_32 >> 16), lsl #16
 	cmp	w0, w10
 	b.eq	1f
+	mov	w10, #(PSCI_SUSPEND_64 & 0xffff)
+	movk	w10, #(PSCI_SUSPEND_64 >> 16), lsl #16
+	cmp	w0, w10
+	b.eq	el2_suspend
+	mov	w10, #(PSCI_SUSPEND_32 & 0xffff)
+	movk	w10, #(PSCI_SUSPEND_32 >> 16), lsl #16
+	cmp	w0, w10
+	b.eq	el2_suspend
 	smc	#0
 	eret
 1:	/* CPU_ON(x1 = target MPIDR, x2 = entry, x3 = context): the slot of Aff1.Aff0 (64 of them), seen by a core with caches off */
@@ -308,6 +324,36 @@ el2_sync_lower:
 	adrp	x11, cpu_slots
 	add	x11, x11, :lo12:cpu_slots
 	add	x11, x11, x10, lsl #4
+	stp	x2, x3, [x11]
+	dc	civac, x11
+	dsb	sy
+	adrp	x2, secondary_el2
+	add	x2, x2, :lo12:secondary_el2
+	mov	x3, x11
+	smc	#0
+	eret
+
+el2_features:
+	movz	x0, #FEATURES_LO, lsl #16
+	movk	x0, #FEATURE_SUSPEND
+	eret
+
+/*
+ * CPU_SUSPEND(x1 = power_state, x2 = entry, x3 = context): the core's own slot, by its MPIDR's Aff1 and Aff0, apart from CPU_ON's:
+ * another core's CPU_ON of this one must not change where it comes back. The entry is replaced whatever the state is: the
+ * firmware does not look at it for one that only waits, and those and a power-down that a pending interrupt stopped return here.
+ * The slot is written with this level's caches off; the cleaning before and after leaves no older line of it to come out later.
+ */
+el2_suspend:
+	mrs	x9, mpidr_el1
+	ubfx	x10, x9, #8, #4
+	and	x11, x9, #0xf
+	orr	x10, x11, x10, lsl #4
+	adrp	x11, suspend_slots
+	add	x11, x11, :lo12:suspend_slots
+	add	x11, x11, x10, lsl #4
+	dc	civac, x11
+	dsb	sy
 	stp	x2, x3, [x11]
 	dc	civac, x11
 	dsb	sy
@@ -353,6 +399,8 @@ shim_el2_fault:
 	.balign	64
 cpu_slots:
 	.space	64 * 16
+suspend_slots:
+	.space	256 * 16
 	.balign	16
 boot_stack:
 	.space	0x40000
