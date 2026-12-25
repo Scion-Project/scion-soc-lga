@@ -1,6 +1,7 @@
 # The Tensor G5's boot shim (README.md, "The boot shim"): shim.bin, an arm64 Linux Image that starts xnuloader without a UEFI.
 # Needs LLVM (clang, ld.lld, llvm-objcopy for an ELF target: Apple's clang compiles, Homebrew's llvm links) and the common
-# repository around it (socs/lga in scion-kernel): the UEFI declarations are xnuloader/efi.h, the loader's own.
+# repository around it (socs/lga in scion-kernel): the UEFI declarations are xnuloader/efi.h, the loader's
+# own, and the watchdog's block is the kernel's hakios.google_wdt.h (tested there: tools/google-wdt-test.sh).
 #
 #   make            shim.bin
 #   make test       the host tests: the device tree and memory map (fdt-test, on tests/*.dts), the chooser's parts
@@ -19,14 +20,14 @@ DTC      ?= dtc
 
 CFLAGS    = --target=aarch64-none-elf -ffreestanding -fno-builtin -nostdlib -fPIE -fvisibility=hidden \
             -mgeneral-regs-only -mstrict-align -O2 -Wall -Wextra -Wno-unused-parameter -Wno-pointer-to-int-cast \
-            -I$(ROOT)/xnuloader -I. $(CFLAGS_EXTRA)
+            -I$(ROOT)/xnuloader -I$(ROOT)/drivers/soc/lga/watchdog -I. $(CFLAGS_EXTRA)
 CHOOSER   = chooser segment menu keys board lz4 place ui
 OBJS      = start.o shim.o dpu.o fdt.o memmap.o $(CHOOSER:%=chooser/%.o)
 HEADERS   = fdt.h memmap.h dpu.h shim.h font8x8.h $(wildcard chooser/*.h)
 
 all: shim.bin
 
-%.o: %.c $(HEADERS) $(ROOT)/xnuloader/efi.h
+%.o: %.c $(HEADERS) $(ROOT)/xnuloader/efi.h $(ROOT)/drivers/soc/lga/watchdog/hakios.google_wdt.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
 start.o: start.S

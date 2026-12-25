@@ -8,4 +8,5 @@ shim/fdt-test
 shim/tests/*.dtb
 shim/out-qemu/
 shim/out-probe/
+shim/out-wdt/
 __pycache__/

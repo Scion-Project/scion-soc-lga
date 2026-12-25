@@ -26,6 +26,7 @@ enum { BLOCK_NONE, BLOCK_NORMAL, BLOCK_NOMAP, BLOCK_FB };
 void memmap_build(struct memmap *m, const struct fdt_info *fi, const struct fdt_range *extra, int nextra);
 int memmap_block(const struct memmap *m, uint64_t base);            /* BLOCK_*, of the 2 MB block at base */
 int memmap_overlaps_reserved(const struct memmap *m, uint64_t base, uint64_t size);
+int memmap_overlaps_kept(const struct memmap *m, uint64_t base, uint64_t size);     /* a no-map region or the picture there */
 int memmap_in_ram(const struct memmap *m, uint64_t base, uint64_t size);
 
 #endif
