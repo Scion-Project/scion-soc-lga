@@ -211,6 +211,11 @@ GIC, cores and PSCI path at QEMU's addresses. Seen (2026-10-29, QEMU 11.1.2):
 | `virt,gic-version=3` (the shim entered at EL1), `cpus=4 bootcpu=1` | the same, PSCI answered by QEMU |
 | `scion.fb=` a framebuffer in guest RAM, the loader's self-test (`--checkpoint 999`), RAM in a file | the screen as the phone's would be: [`shim/tests/qemu-screen.png`](shim/tests/qemu-screen.png), the three bands, the shim's and the loader's lines, the kernel's return |
 
+`QEMU_SLOW=N shim/qemu-test.sh` lets time in the system run N times slower than the clock on the wall, so that everything which waits with
+a limit gets N times the work done. iOS 27.3 at N = 8 drew what its watchdogs had ended at N = 1 (widgets, the speech plug-ins): those
+limits were met by the emulation's slowness, not by a fault. The shim writes `CNTFRQ_EL0` for it, which is possible in QEMU only, so this
+build of it is deleted as soon as the test's image has it.
+
 `shim/probe-test.sh`: the probe built with the controller's address in RAM, in a 6 GB machine whose tree says `google,lga`: the sequence, the
 bands, the refused-store path, the ring, the restart. Nothing counts frames there, so the kick reports "did not move".
 

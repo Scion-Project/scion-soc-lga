@@ -15,6 +15,8 @@
 #      SHIM_ARGS=scion.fb=0x100000000,1080,2424,4320 (nothing shows it, but the console, the GOP and XNU's display run;
 #      QEMU_EXTRA: more arguments for QEMU (a UFS disk, memory where a device would be), split at spaces;
 #      QEMU_MONITOR=SOCKET, a Unix socket for the monitor, whose pmemsave takes a picture of it).
+#      QEMU_SLOW=N: time in the system runs N times slower than here (the counter ticks at 38.4 MHz / N and CNTFRQ_EL0 says
+#      38.4 MHz), so whatever waits with a time limit gets N times the work done: tells "too slow under emulation" from "broken".
 #      The run ends after SECS (loader_return_after=): the loader writes its log and resets, which ends QEMU (-no-reboot).
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -28,7 +30,16 @@ RD=${ROOT_IMG:-$TOP/userland/root.apfs}
 for f in "$L" "$K" "$RD"; do
 	[ -f "$f" ] || { echo "qemu-test.sh: $f is missing (make loader; make frankel_defconfig && make kernel; userland/build.sh)" >&2; exit 1; }
 done
-make -s -C "$HERE" shim.bin
+SLOW=${QEMU_SLOW:-1}
+if [ "$SLOW" -gt 1 ]; then
+	# this shim is for QEMU alone: built from new, and gone again when the image has it
+	QEMU_CPU=${QEMU_CPU:-cortex-a76},cntfrq=$((38400000 / SLOW))
+	unshim() { rm -f "$HERE/start.o" "$HERE/shim.elf" "$HERE/shim.bin"; }
+	unshim; trap unshim EXIT
+	make -s -C "$HERE" shim.bin CFLAGS_EXTRA=-DQEMU_CNTFRQ=38400000
+else
+	make -s -C "$HERE" shim.bin
+fi
 mkdir -p "$OUT"
 M=${QEMU_MACHINE:-virt,virtualization=on,gic-version=4}
 CPU=${QEMU_CPU:-cortex-a76}
@@ -43,6 +54,8 @@ dtc -q -I dtb -O dts "$OUT/virt.dtb" |
 python3 "$TOP/xnuloader/mkpayload.py" -o "$OUT/payload.bin" loader.efi="$L" kernel="$K" ramdisk="$RD" ${PAYLOAD_EXTRA:-} \
 	--cmdline "loader_return_after=$SECS epoch=$(date +%s) $*" >/dev/null
 UEFI_TARGET=frankel python3 "$TOP/mkxnuimg.py" --kernel-only -p "$OUT/payload.bin" -o "$OUT/Image"
+
+if [ "$SLOW" -gt 1 ]; then unshim; fi
 
 MON=(-monitor none)
 EXTRA=(${QEMU_EXTRA:-})
