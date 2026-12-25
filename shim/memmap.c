@@ -112,6 +112,17 @@ memmap_overlaps_reserved(const struct memmap *m, uint64_t base, uint64_t size)
 }
 
 int
+memmap_overlaps_kept(const struct memmap *m, uint64_t base, uint64_t size)
+{
+	for (int i = 0; i < m->nrsv; i++) {
+		if ((m->rsv[i].flags & (RSV_NOMAP | RSV_FB)) && base < m->rsv[i].base + m->rsv[i].size && m->rsv[i].base < base + size) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+int
 memmap_block(const struct memmap *m, uint64_t base)
 {
 	/* the framebuffer first: written by the CPU and read by the display, not cached, whatever else is in its blocks */

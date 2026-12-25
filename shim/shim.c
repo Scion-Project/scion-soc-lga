@@ -7,7 +7,8 @@
  *
  *   1. reads the device tree (fdt.c): the RAM, the reservations, the command line, a UART, a framebuffer;
  *   2. maps the address space 1:1 (RAM cacheable in 2 MB blocks, everything else as a device's) and turns the MMU on;
- *   3. on the Tensor G5: stops the two watchdogs the boot loader may have left running, and finds its framebuffer
+ *   3. on the Tensor G5: stops the two watchdogs the boot loader may have left running, or gives one a new time
+ *      (scion.wdt=), and finds its framebuffer
  *      (scion.fb= on the command line, a simple-framebuffer node, or the display controller's layer 0);
  *   4. copies the "XNUP" payload that follows the shim in the boot image to 0xF0000000, where the loader looks;
  *   5. loads the payload's loader.efi (PE32+, relocated) and calls it with a system table that has: boot services
@@ -31,6 +32,7 @@
 #include "dpu.h"
 #include "shim.h"
 #include "memmap.h"
+#include "hakios.google_wdt.h"      /* the kernel's own: the block, armed the same way by both */
 #include "chooser/chooser.h"
 
 #define PAYLOAD_BASE    0xF0000000ULL   /* xnuloader/loader.c: PAYLOAD_BASE, PAYLOAD_MAX_SIZE */
@@ -47,12 +49,10 @@
 #define PSCI_SYSTEM_RESET       0x84000009u
 
 /* Tensor G5 (google,lga): the two application-core watchdogs (Google's kernel: lga-base.dtsi watchdog_cl0/cl1, google_wdt) */
+#ifndef LGA_WDT0                                        /* a test build puts them in RAM (wdt-test.sh) */
 #define LGA_WDT0                0x200C4000ULL
-#define LGA_WDT1                0x200C5000ULL
-#define WDT_ID                  0x00            /* 0x574454, "WDT" */
-#define WDT_CONTROL             0x08            /* bit 0 enable */
-#define WDT_KEY                 0x10            /* writes are taken only after the unlock key */
-#define WDT_KEY_UNLOCK          0x00C0FFEE      /* the tree's key-unlock */
+#endif
+#define LGA_WDT1                (LGA_WDT0 + 0x1000)     /* 0x200C5000 */
 
 extern uint64_t shim_entry_el;
 extern uint64_t shim_el2_fault[4];
@@ -71,17 +71,17 @@ static int kick_on;             /* scion.kick=1: each stage and each line of the
 
 /*
  * The one way a store reaches a device. What the shim may write: the display controller's two frame-start registers,
- * the console UART, and the watchdogs' enable and key, the last only after lga_watchdogs() allows it. A store to
- * anything else is refused and said: there is no path from here to storage, fuses or the UFS host, and audit.py
- * (run by the Makefile) fails the build if one appears.
+ * the console UART, and the watchdogs' enable and key (and the time of the second), the last only after
+ * lga_watchdogs() allows it. A store to anything else is refused and said: there is no path from here to storage,
+ * fuses or the UFS host, and audit.py (run by the Makefile) fails the build if one appears.
  */
 int
 mmio_write32(uint64_t a, uint32_t v)
 {
 	int ok = a == LGA_DPU + DPU_OUT0_START || a == LGA_DPU + DPU_OUT0_SW_CONFIG ||
 	    (FI.uart.kind != UART_NONE && a >= FI.uart.base && a < FI.uart.base + 0x100) ||
-	    (wdt_stores_ok && (a == LGA_WDT0 + WDT_CONTROL || a == LGA_WDT0 + WDT_KEY || a == LGA_WDT1 + WDT_CONTROL ||
-	    a == LGA_WDT1 + WDT_KEY));
+	    (wdt_stores_ok && (a == LGA_WDT0 + GWDT_CONTROL || a == LGA_WDT0 + GWDT_KEY || a == LGA_WDT1 + GWDT_CONTROL ||
+	    a == LGA_WDT1 + GWDT_KEY || a == LGA_WDT1 + GWDT_VALUE));
 	if (!ok) {
 		say("shim: store to %x refused\n", a);
 		return -1;
@@ -876,29 +876,50 @@ is_lga(void)
 	return fdt_compat_has(FI.compatible, FI.compatible_len, "google,lga");
 }
 
+static uint32_t wdt1_rd(void *ctx, uint32_t off) { return rd32(LGA_WDT1 + off); }
+static void wdt1_wr(void *ctx, uint32_t off, uint32_t v) { mmio_write32(LGA_WDT1 + off, v); }
+
 /*
  * The boot loader may leave either watchdog counting (on the Pixel 6a, PixOS found both armed): 24 s and 30 s in
  * Google's tree, then a restart. Each is stopped as Google's driver stops it (google_wdt.c's stop: the unlock key,
  * the enable bit cleared, the lock key), after its ID register says it is one. scion.wdt=keep leaves them be.
+ *
+ * scion.wdt=N (10 to 100) stops the first and starts the second again with N seconds, whoever left it how: nothing
+ * feeds it after that but a kernel started with lga_wdt=, so a hang of the shim, of the loader or of the kernel before
+ * its drivers run ends in a restart, and so does any run that is longer than N seconds and has no lga_wdt=. If it cannot
+ * be started, it is stopped as without the word, and that is said.
  */
 static void
 lga_watchdogs(void)
 {
 	static const uint64_t wdt[2] = { LGA_WDT0, LGA_WDT1 };
-	const char *keep = bootarg("scion.wdt=");
+	const char *arg = bootarg("scion.wdt=");
+	int keep = arg && starts(arg, "keep");
+	uint32_t secs = arg && !keep ? (uint32_t)parse_num(&arg) : 0;
 
 	wdt_stores_ok = 1;
 	for (int i = 0; i < 2; i++) {
-		uint32_t id = rd32(wdt[i] + WDT_ID), ctl = rd32(wdt[i] + WDT_CONTROL);
+		uint32_t id = rd32(wdt[i] + GWDT_ID), ctl = rd32(wdt[i] + GWDT_CONTROL);
 		say("shim: watchdog %d at %x: id %x control %x", (uint64_t)i, wdt[i], (uint64_t)id, (uint64_t)ctl);
-		if (id != 0x574454 || !(ctl & 1) || (keep && starts(keep, "keep"))) {
-			say("%s\n", (ctl & 1) ? " (left running)" : "");
+		if (i == 1 && secs != 0) {
+			struct gwdt w = { .rd = wdt1_rd, .wr = wdt1_wr };
+			const char *why = gwdt_arm(&w, secs);
+			if (why == NULL) {
+				say(" -> %x, restarts the phone in %d s unless a kernel feeds it\n",
+				    (uint64_t)rd32(wdt[i] + GWDT_CONTROL), (uint64_t)secs);
+				continue;
+			}
+			say(" (NOT armed: %s)", why);
+			ctl = rd32(wdt[i] + GWDT_CONTROL);
+		}
+		if (id != GWDT_ID_IS || !(ctl & GWDT_ENABLE) || keep) {
+			say("%s\n", (ctl & GWDT_ENABLE) ? " (left running)" : "");
 			continue;
 		}
-		mmio_write32(wdt[i] + WDT_KEY, WDT_KEY_UNLOCK);
-		mmio_write32(wdt[i] + WDT_CONTROL, ctl & ~1u);
-		mmio_write32(wdt[i] + WDT_KEY, 0);
-		say(" -> %x\n", (uint64_t)rd32(wdt[i] + WDT_CONTROL));
+		mmio_write32(wdt[i] + GWDT_KEY, GWDT_UNLOCK);
+		mmio_write32(wdt[i] + GWDT_CONTROL, ctl & ~GWDT_ENABLE);
+		mmio_write32(wdt[i] + GWDT_KEY, GWDT_LOCK);
+		say(" -> %x\n", (uint64_t)rd32(wdt[i] + GWDT_CONTROL));
 	}
 }
 
@@ -1260,6 +1281,9 @@ shim_main(const void *fdt)
 	}
 	if (!memmap_in_ram(&MM, PAYLOAD_BASE, PAYLOAD_MAX)) {
 		halt("0xF0000000 + 64 MB, where the loader takes its payload from, is not RAM here");
+	}
+	if (memmap_overlaps_kept(&MM, PAYLOAD_BASE, PAYLOAD_MAX)) {
+		halt("the tree keeps memory at 0xF0000000 + 64 MB from us (no-map), or the picture is there");
 	}
 	if (image_base < PAYLOAD_BASE + PAYLOAD_MAX && PAYLOAD_BASE < image_base + image_bytes) {
 		halt("the boot loader put the shim over 0xF0000000 + 64 MB");

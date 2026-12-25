@@ -94,7 +94,7 @@ fastboot boot xnu-frankel.img            (RAM only: nothing is written to the ph
 | `shim.h`, `audit.py` | what `shim.c` offers `dpu.c`; the build-time audit of the shim's write paths (below) |
 | `font8x8.h` | the screen console's glyphs: Daniel Hepper's font8x8 (public domain) |
 | `fdt.c`, `memmap.c` | the device tree reader and the RAM map, host-tested (`make test`, on `tests/frankel-like.dts`) |
-| `qemu-test.sh`, `probe-test.sh` | the whole route in QEMU, no UEFI firmware anywhere (`QEMU_EXTRA` adds devices: a UFS disk, RAM where the display controller would be; `QEMU_CPU=max` the Armv9 features QEMU has); the probe's flow with RAM standing in for the display controller |
+| `qemu-test.sh`, `probe-test.sh`, `wdt-test.sh` | the whole route in QEMU, no UEFI firmware anywhere (`QEMU_EXTRA` adds devices: a UFS disk, RAM where the display controller would be; `QEMU_CPU=max` the Armv9 features QEMU has); the probe's flow with RAM standing in for the display controller; what is written to the watchdogs, with RAM in their place |
 
 The framebuffer, in this order: `scion.fb=BASE,WIDTH,HEIGHT,STRIDE` on the boot image's command line (ABL passes it on in
 `/chosen/bootargs`); a `simple-framebuffer` node, should ABL ever add one; else the display controller's enabled layer in
@@ -106,6 +106,10 @@ own (`-v`) takes the screen; `scion.con=0` turns it off. The framebuffer is rese
 mapped normal non-cacheable, as UEFI maps a GOP's.
 
 The watchdogs: stopped as Google's driver stops them, if their ID register says they are; `scion.wdt=keep` leaves them be.
+`scion.wdt=N` (10 to 100) stops the first and starts the second again with N seconds. Nobody feeds it after that but a kernel
+with `lga_wdt=`, so a hang of the shim (an EL2 fault too, which otherwise waits for ever), of the loader, or of the kernel before
+its drivers run ends in a restart by the hardware; so does any run longer than N seconds without `lga_wdt=`. A shim older than this
+word takes a number for nothing and stops both.
 They are stopped after the chooser (below) has returned for iOS: on the way to Android nothing of them is touched.
 
 ### Android or iOS: the chooser (`shim/chooser/`)
@@ -153,7 +157,7 @@ phone**. Unverified on hardware, in the order they would bite:
 
 Every store to a device goes through `mmio_write32` in `shim.c`, which takes three kinds and refuses (and says) the rest: the
 display controller's two frame-start registers (`OUTPUT0_START`, `OUTPUT0_SW_CONFIG`), the console UART, and the watchdogs'
-enable and key, the last only once `lga_watchdogs()` has allowed them (never in a probe run). EL2's HVC forwarder passes on to
+enable and key and the second one's time, the last only once `lga_watchdogs()` has allowed them (never in a probe run). EL2's HVC forwarder passes on to
 EL3 only PSCI (0x84000000 and 0xC4000000, functions 0 to 31) and the SMCCC architecture calls (0x8000xxxx): any other function number,
 the way a vendor or SiP call could reach storage, is answered NOT_SUPPORTED without leaving EL2. The shim offers no block I/O,
 so the loader finds no partition to write its log to.

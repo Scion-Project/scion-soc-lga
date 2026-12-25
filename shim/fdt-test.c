@@ -93,6 +93,19 @@ main(int argc, char **argv)
 		}
 	}
 	CHECK(memmap_in_ram(&mm, 0xF0000000, 0x04000000), "0xF0000000 + 64 MB is not RAM");
+	CHECK(!memmap_overlaps_kept(&mm, 0xF0000000, 0x04000000), "the payload's window called kept, by the shim's own reservation");
+	/* a boot loader that keeps a region there, or shows its picture from there: seen; one beside it: not */
+	static const struct { uint64_t base, size; uint32_t flags; int kept; } window[] = {
+		{ 0xF3FFF000, 0x1000, RSV_NOMAP, 1 }, { 0xEFFFF000, 0x2000, RSV_NOMAP, 1 }, { 0xF1000000, 0x1000, RSV_FB, 1 },
+		{ 0xF4000000, 0x1000, RSV_NOMAP, 0 }, { 0xEFFFF000, 0x1000, RSV_NOMAP, 0 }, { 0xF1000000, 0x1000, 0, 0 },
+	};
+	for (unsigned i = 0; i < sizeof(window) / sizeof(window[0]); i++) {
+		static struct memmap with;
+		struct fdt_range more[4] = { extra[0], extra[1], extra[2], { window[i].base, window[i].size, window[i].flags } };
+		memmap_build(&with, &fi, more, 4);
+		CHECK(memmap_overlaps_kept(&with, 0xF0000000, 0x04000000) == window[i].kept, "a region at %#llx (flags %u) in the window: %s",
+		    (unsigned long long)window[i].base, window[i].flags, window[i].kept ? "not seen" : "seen");
+	}
 	/* nobody but the shim's own payload reservation may claim the loader's payload window */
 	for (int i = 0; i < fi.nrsv; i++) {
 		CHECK(!(fi.rsv[i].base < 0xF4000000 && 0xF0000000 < fi.rsv[i].base + fi.rsv[i].size),
