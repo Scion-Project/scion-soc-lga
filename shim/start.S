@@ -183,6 +183,11 @@ el2_setup:
 	/* the physical counter and timer open to EL1, no offset for the virtual one, EL2's own timer off */
 	mov	x9, #3
 	msr	cnthctl_el2, x9
+#ifdef QEMU_CNTFRQ                      /* qemu-test.sh's QEMU_SLOW. Only the highest exception level may write it: undefined on the phone */
+	movz	x9, #(QEMU_CNTFRQ & 0xffff)
+	movk	x9, #(QEMU_CNTFRQ >> 16), lsl #16
+	msr	cntfrq_el0, x9
+#endif
 	msr	cntvoff_el2, xzr
 	msr	cnthp_ctl_el2, xzr
 	/* the GIC's system registers open to EL1 (ICC_SRE_EL2: SRE, Enable), where the core has them */
